@@ -1,0 +1,1163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Merry Christmas — V5 WebGL2 PBR</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #020510;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      color: #f5efe2;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+      cursor: grab;
+    }
+    canvas:active {
+      cursor: grabbing;
+    }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      padding: 26px 20px 30px;
+    }
+    .title-block {
+      text-align: center;
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.9);
+    }
+    .title-block h1 {
+      font-size: clamp(1.3rem, 2.8vw, 2.15rem);
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #ffd86b;
+      margin-bottom: 4px;
+    }
+    .title-block p {
+      font-size: clamp(0.82rem, 1.4vw, 0.98rem);
+      font-style: italic;
+      color: rgba(255, 255, 255, 0.85);
+      letter-spacing: 0.04em;
+    }
+    .controls {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+    }
+    .ctrl-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 216, 107, 0.6);
+      background: linear-gradient(135deg, rgba(12, 22, 42, 0.9), rgba(5, 10, 22, 0.95));
+      color: #ffd86b;
+      padding: 11px 24px;
+      border-radius: 999px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      transition: transform 0.18s ease, box-shadow 0.28s ease, background 0.28s ease, color 0.28s ease, border-color 0.28s ease;
+    }
+    .ctrl-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 10px 26px rgba(255, 200, 75, 0.22);
+    }
+    #ledBtn.lit {
+      background: linear-gradient(135deg, #ffd86b, #ff9d26);
+      color: #161005;
+      border-color: #ffe8a3;
+      box-shadow: 0 0 24px rgba(255, 185, 55, 0.45), 0 8px 20px rgba(0, 0, 0, 0.5);
+    }
+    #bgBtn.active-sky {
+      border-color: rgba(130, 190, 255, 0.72);
+      color: #d6eaff;
+      box-shadow: 0 0 18px rgba(100, 165, 255, 0.28), 0 8px 20px rgba(0, 0, 0, 0.5);
+    }
+    .hint {
+      font-size: 0.7rem;
+      letter-spacing: 0.07em;
+      color: rgba(255, 255, 255, 0.58);
+      text-transform: uppercase;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+    }
+    #fallbackMsg {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: #020510;
+      color: #ffd86b;
+      padding: 24px;
+      text-align: center;
+      font-size: 1rem;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="glcanvas"></canvas>
+
+  <div class="overlay">
+    <div class="title-block">
+      <h1>MERRY CHRISTMAS</h1>
+      <p>Wishing You Joy &amp; Happiness!</p>
+    </div>
+
+    <div class="controls">
+      <div class="btn-row">
+        <button id="ledBtn" class="ctrl-btn lit" type="button">Turn Off LEDs</button>
+        <button id="bgBtn" class="ctrl-btn active-sky" type="button">Sky: Starry Night</button>
+      </div>
+      <div class="hint">Drag to orbit · Scroll / Pinch to zoom</div>
+    </div>
+  </div>
+
+  <div id="fallbackMsg">
+    WebGL2 is required for the PBR Christmas tree. Please open this file in a modern browser.
+  </div>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById("glcanvas");
+      const gl = canvas.getContext("webgl2", {
+        antialias: true,
+        alpha: false,
+        depth: true,
+        powerPreference: "high-performance",
+      });
+      if (!gl) {
+        document.getElementById("fallbackMsg").style.display = "flex";
+        return;
+      }
+
+      // ---- Math Helpers ----
+      const mat4 = {
+        identity() {
+          const m = new Float32Array(16);
+          m[0] = m[5] = m[10] = m[15] = 1;
+          return m;
+        },
+        perspective(fov, aspect, near, far) {
+          const f = 1.0 / Math.tan(fov / 2);
+          const nf = 1 / (near - far);
+          const m = new Float32Array(16);
+          m[0] = f / aspect;
+          m[5] = f;
+          m[10] = (far + near) * nf;
+          m[11] = -1;
+          m[14] = 2 * far * near * nf;
+          return m;
+        },
+        lookAt(eye, target, up) {
+          let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+          let len = Math.hypot(zx, zy, zz) || 1;
+          zx /= len; zy /= len; zz /= len;
+
+          let xx = up[1] * zz - up[2] * zy;
+          let xy = up[2] * zx - up[0] * zz;
+          let xz = up[0] * zy - up[1] * zx;
+          len = Math.hypot(xx, xy, xz) || 1;
+          xx /= len; xy /= len; xz /= len;
+
+          const yx = zy * xz - zz * xy;
+          const yy = zz * xx - zx * xz;
+          const yz = zx * xy - zy * xx;
+
+          const m = new Float32Array(16);
+          m[0] = xx; m[1] = yx; m[2] = zx; m[3] = 0;
+          m[4] = xy; m[5] = yy; m[6] = zy; m[7] = 0;
+          m[8] = xz; m[9] = yz; m[10] = zz; m[11] = 0;
+          m[12] = -(xx * eye[0] + xy * eye[1] + xz * eye[2]);
+          m[13] = -(yx * eye[0] + yy * eye[1] + yz * eye[2]);
+          m[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
+          m[15] = 1;
+          return m;
+        },
+        trs(tx, ty, tz, rx, ry, rz, sx, sy, sz) {
+          const cx = Math.cos(rx), sxr = Math.sin(rx);
+          const cy = Math.cos(ry), syr = Math.sin(ry);
+          const cz = Math.cos(rz), szr = Math.sin(rz);
+
+          const m = new Float32Array(16);
+          const r00 = cy * cz + syr * sxr * szr;
+          const r01 = cz * syr * sxr - cy * szr;
+          const r02 = cx * syr;
+
+          const r10 = cx * szr;
+          const r11 = cx * cz;
+          const r12 = -sxr;
+
+          const r20 = -cz * syr + cy * sxr * szr;
+          const r21 = syr * szr + cy * cz * sxr;
+          const r22 = cy * cx;
+
+          m[0] = r00 * sx; m[1] = r10 * sx; m[2] = r20 * sx; m[3] = 0;
+          m[4] = r01 * sy; m[5] = r11 * sy; m[6] = r21 * sy; m[7] = 0;
+          m[8] = r02 * sz; m[9] = r12 * sz; m[10] = r22 * sz; m[11] = 0;
+          m[12] = tx; m[13] = ty; m[14] = tz; m[15] = 1;
+          return m;
+        }
+      };
+
+      // ---- Shaders: Starry Night Sky Gradient ----
+      const skyVS = `#version 300 es
+      precision highp float;
+      const vec2 verts[3] = vec2[](
+        vec2(-1.0, -1.0),
+        vec2( 3.0, -1.0),
+        vec2(-1.0,  3.0)
+      );
+      out vec2 vUv;
+      void main() {
+        vec2 p = verts[gl_VertexID];
+        vUv = p * 0.5 + 0.5;
+        gl_Position = vec4(p, 0.9999, 1.0);
+      }`;
+
+      const skyFS = `#version 300 es
+      precision highp float;
+      in vec2 vUv;
+      uniform int uBgMode; // 0 = Starry Night, 1 = Dark Emerald
+      out vec4 fragColor;
+      void main() {
+        float h = clamp(vUv.y, 0.0, 1.0);
+        if (uBgMode == 0) {
+          vec3 horizon = vec3(0.032, 0.068, 0.145);
+          vec3 mid = vec3(0.012, 0.028, 0.072);
+          vec3 zenith = vec3(0.004, 0.009, 0.028);
+          vec3 col = mix(horizon, mid, smoothstep(0.0, 0.45, h));
+          col = mix(col, zenith, smoothstep(0.38, 1.0, h));
+          float d = length((vUv - vec2(0.5, 0.42)) * vec2(1.1, 1.0));
+          col += vec3(0.012, 0.025, 0.055) * exp(-d * d * 5.0);
+          fragColor = vec4(col, 1.0);
+        } else {
+          vec3 horizon = vec3(0.018, 0.062, 0.048);
+          vec3 zenith = vec3(0.006, 0.022, 0.018);
+          vec3 col = mix(horizon, zenith, smoothstep(0.0, 0.85, h));
+          fragColor = vec4(col, 1.0);
+        }
+      }`;
+
+      // ---- Shaders: Twinkling / Blinking Starfield ----
+      const starVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aDir;
+      layout(location = 1) in float aSize;
+      layout(location = 2) in float aPhase;
+      layout(location = 3) in float aSpeed;
+      layout(location = 4) in vec3 aColor;
+
+      uniform mat4 uView;
+      uniform mat4 uProj;
+      uniform float uTime;
+      uniform float uDpr;
+
+      out float vAlpha;
+      out vec3 vColor;
+
+      void main() {
+        mat3 rotView = mat3(uView);
+        vec3 viewPos = rotView * (aDir * 30.0);
+        gl_Position = uProj * vec4(viewPos, 1.0);
+
+        float twinkle = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(uTime * aSpeed + aPhase), 2.2);
+        float blink = smoothstep(0.15, 1.0, 0.55 + 0.45 * sin(uTime * (aSpeed * 0.43) + aPhase * 2.1));
+        vAlpha = twinkle * blink;
+        vColor = aColor;
+        gl_PointSize = aSize * uDpr * (0.75 + 0.55 * twinkle);
+      }`;
+
+      const starFS = `#version 300 es
+      precision highp float;
+      in float vAlpha;
+      in vec3 vColor;
+      out vec4 fragColor;
+      void main() {
+        vec2 c = gl_PointCoord - vec2(0.5);
+        float d = length(c);
+        if (d > 0.5) discard;
+        float core = smoothstep(0.20, 0.0, d);
+        float halo = pow(max(0.0, 1.0 - d * 2.0), 2.6) * 0.65;
+        float intensity = (core + halo) * vAlpha;
+        fragColor = vec4(vColor * (1.0 + core * 0.8), intensity);
+      }`;
+
+      // ---- Shaders: High-Contrast, Vivid-Color WebGL2 PBR ----
+      const pbrVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in vec3 aNorm;
+
+      uniform mat4 uModel;
+      uniform mat4 uView;
+      uniform mat4 uProj;
+
+      out vec3 vWorldPos;
+      out vec3 vWorldNorm;
+
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWorldPos = wp.xyz;
+        mat3 nMat = transpose(inverse(mat3(uModel)));
+        vWorldNorm = normalize(nMat * aNorm);
+        gl_Position = uProj * uView * wp;
+      }`;
+
+      const pbrFS = `#version 300 es
+      precision highp float;
+
+      in vec3 vWorldPos;
+      in vec3 vWorldNorm;
+
+      uniform vec3 uCamPos;
+      uniform vec3 uBaseColor;
+      uniform float uMetallic;
+      uniform float uRoughness;
+      uniform vec3 uEmissive;
+      uniform float uLedPower;
+      uniform float uTime;
+      uniform float uVivid; // >0 for baubles to boost saturation & crisp contrast
+
+      #define MAX_LED_LIGHTS 12
+      uniform vec3 uLedPos[MAX_LED_LIGHTS];
+      uniform vec3 uLedCol[MAX_LED_LIGHTS];
+
+      out vec4 fragColor;
+
+      const float PI = 3.14159265359;
+
+      float distributionGGX(vec3 N, vec3 H, float roughness) {
+        float a = roughness * roughness;
+        float a2 = a * a;
+        float NdotH = max(dot(N, H), 0.0);
+        float NdotH2 = NdotH * NdotH;
+        float denom = (NdotH2 * (a2 - 1.0) + 1.0);
+        return a2 / max(PI * denom * denom, 0.0001);
+      }
+
+      float geometrySchlickGGX(float NdotV, float roughness) {
+        float r = (roughness + 1.0);
+        float k = (r * r) / 8.0;
+        return NdotV / max(NdotV * (1.0 - k) + k, 0.0001);
+      }
+
+      float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
+        float NdotV = max(dot(N, V), 0.0);
+        float NdotL = max(dot(N, L), 0.0);
+        return geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
+      }
+
+      vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+        return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+      }
+
+      vec3 evalLight(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float metallic, float roughness, vec3 F0, float specBoost) {
+        vec3 H = normalize(V + L);
+        float NDF = distributionGGX(N, H, roughness);
+        float G = geometrySmith(N, V, L, roughness);
+        vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+
+        vec3 specular = (NDF * G * F) / max(4.0 * max(dot(N, V), 0.0) * max(dot(N, L), 0.0), 0.0001) * specBoost;
+        vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+        float NdotL = max(dot(N, L), 0.0);
+        return (kD * albedo / PI + specular) * radiance * NdotL;
+      }
+
+      vec3 acesFilm(vec3 x) {
+        const float a = 2.51;
+        const float b = 0.03;
+        const float c = 2.43;
+        const float d = 0.59;
+        const float e = 0.14;
+        return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNorm);
+        if (!gl_FrontFacing) N = -N;
+        vec3 V = normalize(uCamPos - vWorldPos);
+        vec3 albedo = uBaseColor;
+        float roughness = clamp(uRoughness, 0.09, 1.0);
+        float metallic = clamp(uMetallic, 0.0, 1.0);
+        vec3 F0 = mix(vec3(0.04), albedo, metallic);
+
+        vec3 Lo = vec3(0.0);
+
+        // Crisp moonlight directional key
+        vec3 L1 = normalize(vec3(4.5, 6.2, 5.2));
+        Lo += evalLight(N, V, L1, vec3(1.30, 1.38, 1.65), albedo, metallic, roughness, F0, mix(0.85, 1.15, uVivid));
+
+        // Subtle warm rim for silhouette clarity
+        vec3 L2 = normalize(vec3(-4.5, 3.2, -4.2));
+        Lo += evalLight(N, V, L2, vec3(0.58, 0.44, 0.30), albedo, metallic, roughness, F0, 0.80);
+
+        // Top Star local glow
+        vec3 starPos = vec3(0.0, 4.92, 0.0);
+        vec3 sVec = starPos - vWorldPos;
+        float sDist = length(sVec);
+        float sAtt = 1.0 / (1.0 + 0.48 * sDist * sDist);
+        Lo += evalLight(N, V, sVec / max(sDist, 0.001), vec3(1.0, 0.80, 0.30) * (0.85 + 2.8 * uLedPower) * sAtt, albedo, metallic, roughness, F0, 1.2);
+
+        // Dynamic LED cluster lights (stronger crisp specular reflection on glossy baubles)
+        if (uLedPower > 0.001) {
+          for (int i = 0; i < MAX_LED_LIGHTS; i++) {
+            vec3 lVec = uLedPos[i] - vWorldPos;
+            float dist = length(lVec);
+            float att = 1.0 / (1.0 + 0.70 * dist * dist);
+            float twinkle = 0.86 + 0.14 * sin(uTime * 2.8 + float(i) * 1.9);
+            Lo += evalLight(N, V, lVec / max(dist, 0.001), uLedCol[i] * (3.45 * uLedPower * twinkle * att), albedo, metallic, roughness, F0, mix(1.25, 1.65, uVivid));
+          }
+        }
+
+        // Clean night ambient + crisp environment reflection
+        float skyFactor = N.y * 0.5 + 0.5;
+        vec3 ambient = mix(vec3(0.012, 0.022, 0.038), vec3(0.048, 0.070, 0.110), skyFactor) * albedo;
+        vec3 R = reflect(-V, N);
+        float skyRefl = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 envRefl = mix(vec3(0.02, 0.04, 0.07), vec3(0.14, 0.20, 0.32), skyRefl) * metallic * (1.0 - roughness) * 0.95;
+
+        // Crisp dark-edge Fresnel rim contrast + colored sheen on vivid baubles
+        vec3 ledSheen = vec3(0.0);
+        if (uVivid > 0.5) {
+          float NdotV = max(dot(N, V), 0.0);
+          float fres = pow(1.0 - NdotV, 2.8);
+          ledSheen = (albedo * 0.35 + vec3(1.0, 0.82, 0.45) * 0.25) * fres * (0.35 + 0.65 * uLedPower);
+          // Deepen core tone slightly for jewel-like vivid contrast
+          ambient *= 1.45;
+        }
+
+        vec3 color = ambient + envRefl + ledSheen + Lo + uEmissive;
+
+        color *= 1.08;
+        color = acesFilm(color);
+        color = pow(color, vec3(1.0 / 2.2));
+
+        // Stronger clarity/contrast & saturation boost specifically on ball ornaments
+        if (uVivid > 0.5) {
+          float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+          color = mix(vec3(luma), color, 1.38); // Vivid saturation boost
+          color = clamp((color - 0.48) * 1.24 + 0.48, 0.0, 1.0); // Crisp contrast S-curve
+        } else {
+          color = clamp((color - 0.5) * 1.10 + 0.5, 0.0, 1.0);
+        }
+
+        fragColor = vec4(color, 1.0);
+      }`;
+
+      const snowVS = `#version 300 es
+      precision highp float;
+      layout(location = 0) in vec3 aPos;
+      layout(location = 1) in float aSize;
+      layout(location = 2) in float aPhase;
+
+      uniform mat4 uView;
+      uniform mat4 uProj;
+      uniform float uTime;
+
+      out float vAlpha;
+
+      void main() {
+        vec3 p = aPos;
+        p.y = mod(p.y - uTime * (0.4 + 0.2 * sin(aPhase)), 11.0) - 0.5;
+        p.x += sin(uTime * 0.55 + aPhase) * 0.4;
+        p.z += cos(uTime * 0.45 + aPhase * 1.3) * 0.4;
+
+        vec4 mvPos = uView * vec4(p, 1.0);
+        gl_Position = uProj * mvPos;
+        gl_PointSize = aSize * (16.0 / max(-mvPos.z, 1.0));
+        vAlpha = 0.45 + 0.30 * sin(uTime * 1.6 + aPhase);
+      }`;
+
+      const snowFS = `#version 300 es
+      precision highp float;
+      in float vAlpha;
+      out vec4 fragColor;
+      void main() {
+        vec2 c = gl_PointCoord - vec2(0.5);
+        float d = length(c);
+        if (d > 0.5) discard;
+        float glow = smoothstep(0.5, 0.08, d);
+        fragColor = vec4(vec3(0.88, 0.94, 1.0), glow * vAlpha);
+      }`;
+
+      function compileShader(type, src) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+          console.error(gl.getShaderInfoLog(s));
+        }
+        return s;
+      }
+
+      function createProgram(vs, fs) {
+        const p = gl.createProgram();
+        gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+        gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+          console.error(gl.getProgramInfoLog(p));
+        }
+        return p;
+      }
+
+      const skyProg = createProgram(skyVS, skyFS);
+      const starProg = createProgram(starVS, starFS);
+      const pbrProg = createProgram(pbrVS, pbrFS);
+      const snowProg = createProgram(snowVS, snowFS);
+
+      const uSky = {
+        uBgMode: gl.getUniformLocation(skyProg, "uBgMode"),
+      };
+
+      const uStar = {
+        uView: gl.getUniformLocation(starProg, "uView"),
+        uProj: gl.getUniformLocation(starProg, "uProj"),
+        uTime: gl.getUniformLocation(starProg, "uTime"),
+        uDpr: gl.getUniformLocation(starProg, "uDpr"),
+      };
+
+      const uPbr = {
+        uModel: gl.getUniformLocation(pbrProg, "uModel"),
+        uView: gl.getUniformLocation(pbrProg, "uView"),
+        uProj: gl.getUniformLocation(pbrProg, "uProj"),
+        uCamPos: gl.getUniformLocation(pbrProg, "uCamPos"),
+        uBaseColor: gl.getUniformLocation(pbrProg, "uBaseColor"),
+        uMetallic: gl.getUniformLocation(pbrProg, "uMetallic"),
+        uRoughness: gl.getUniformLocation(pbrProg, "uRoughness"),
+        uEmissive: gl.getUniformLocation(pbrProg, "uEmissive"),
+        uLedPower: gl.getUniformLocation(pbrProg, "uLedPower"),
+        uTime: gl.getUniformLocation(pbrProg, "uTime"),
+        uVivid: gl.getUniformLocation(pbrProg, "uVivid"),
+        uLedPos: gl.getUniformLocation(pbrProg, "uLedPos"),
+        uLedCol: gl.getUniformLocation(pbrProg, "uLedCol"),
+      };
+
+      const uSnow = {
+        uView: gl.getUniformLocation(snowProg, "uView"),
+        uProj: gl.getUniformLocation(snowProg, "uProj"),
+        uTime: gl.getUniformLocation(snowProg, "uTime"),
+      };
+
+      // ---- Geometry Builders ----
+      function makeVAO(positions, normals, indices) {
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+
+        const pb = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+        const nb = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, nb);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(normals), gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(1);
+        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+
+        const ib = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+
+        gl.bindVertexArray(null);
+        return { vao, count: indices.length };
+      }
+
+      function buildCone(radius, height, radialSegs) {
+        const pos = [], norm = [], idx = [];
+        const slope = radius / height;
+        const nLen = Math.hypot(1, slope);
+
+        for (let i = 0; i <= radialSegs; i++) {
+          const theta = (i / radialSegs) * Math.PI * 2;
+          const c = Math.cos(theta), s = Math.sin(theta);
+          const ruffle = 1.0 + 0.07 * Math.sin(theta * 9.0) + 0.04 * Math.cos(theta * 5.0);
+          const r = radius * ruffle;
+
+          pos.push(r * c, 0, r * s);
+          norm.push(c / nLen, slope / nLen, s / nLen);
+
+          pos.push(0, height, 0);
+          norm.push(c / nLen, slope / nLen, s / nLen);
+        }
+
+        for (let i = 0; i < radialSegs; i++) {
+          const a = i * 2;
+          const b = a + 1;
+          const c = a + 2;
+          idx.push(a, b, c);
+        }
+
+        const centerIdx = pos.length / 3;
+        pos.push(0, 0, 0);
+        norm.push(0, -1, 0);
+        for (let i = 0; i <= radialSegs; i++) {
+          const theta = (i / radialSegs) * Math.PI * 2;
+          const ruffle = 1.0 + 0.07 * Math.sin(theta * 9.0) + 0.04 * Math.cos(theta * 5.0);
+          const r = radius * ruffle;
+          pos.push(r * Math.cos(theta), 0, r * Math.sin(theta));
+          norm.push(0, -1, 0);
+        }
+        for (let i = 0; i < radialSegs; i++) {
+          idx.push(centerIdx, centerIdx + 1 + i, centerIdx + 2 + i);
+        }
+
+        return makeVAO(pos, norm, idx);
+      }
+
+      function buildCylinder(rBottom, rTop, height, segs) {
+        const pos = [], norm = [], idx = [];
+        for (let i = 0; i <= segs; i++) {
+          const t = (i / segs) * Math.PI * 2;
+          const c = Math.cos(t), s = Math.sin(t);
+          pos.push(rBottom * c, 0, rBottom * s);
+          norm.push(c, 0, s);
+          pos.push(rTop * c, height, rTop * s);
+          norm.push(c, 0, s);
+        }
+        for (let i = 0; i < segs; i++) {
+          const a = i * 2;
+          const b = a + 1;
+          const c = a + 2;
+          const d = a + 3;
+          idx.push(a, b, c, b, d, c);
+        }
+        const bCenter = pos.length / 3;
+        pos.push(0, 0, 0);
+        norm.push(0, -1, 0);
+        for (let i = 0; i <= segs; i++) {
+          const t = (i / segs) * Math.PI * 2;
+          pos.push(rBottom * Math.cos(t), 0, rBottom * Math.sin(t));
+          norm.push(0, -1, 0);
+        }
+        for (let i = 0; i < segs; i++) {
+          idx.push(bCenter, bCenter + 1 + i, bCenter + 2 + i);
+        }
+        return makeVAO(pos, norm, idx);
+      }
+
+      function buildSphere(radius, stacks, slices) {
+        const pos = [], norm = [], idx = [];
+        for (let y = 0; y <= stacks; y++) {
+          const v = y / stacks;
+          const phi = v * Math.PI;
+          for (let x = 0; x <= slices; x++) {
+            const u = x / slices;
+            const theta = u * Math.PI * 2;
+            const nx = Math.sin(phi) * Math.cos(theta);
+            const ny = Math.cos(phi);
+            const nz = Math.sin(phi) * Math.sin(theta);
+            pos.push(nx * radius, ny * radius, nz * radius);
+            norm.push(nx, ny, nz);
+          }
+        }
+        for (let y = 0; y < stacks; y++) {
+          for (let x = 0; x < slices; x++) {
+            const a = y * (slices + 1) + x;
+            const b = a + slices + 1;
+            const c = a + 1;
+            const d = b + 1;
+            idx.push(a, c, b, c, d, b);
+          }
+        }
+        return makeVAO(pos, norm, idx);
+      }
+
+      function build3DStar(outerR, innerR, depth) {
+        const pos = [], norm = [], idx = [];
+        const pts = [];
+        for (let i = 0; i < 10; i++) {
+          const angle = Math.PI / 2 + (i * Math.PI) / 5;
+          const r = i % 2 === 0 ? outerR : innerR;
+          pts.push([Math.cos(angle) * r, Math.sin(angle) * r, 0]);
+        }
+
+        function addTri(a, b, c) {
+          const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+          const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+          let nx = uy * vz - uz * vy;
+          let ny = uz * vx - ux * vz;
+          let nz = ux * vy - uy * vx;
+          const len = Math.hypot(nx, ny, nz) || 1;
+          nx /= len; ny /= len; nz /= len;
+          const base = pos.length / 3;
+          pos.push(...a, ...b, ...c);
+          norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+          idx.push(base, base + 1, base + 2);
+        }
+
+        const front = [0, 0, depth];
+        const back = [0, 0, -depth];
+        for (let i = 0; i < 10; i++) {
+          const p1 = pts[i];
+          const p2 = pts[(i + 1) % 10];
+          addTri(front, p1, p2);
+          addTri(back, p2, p1);
+        }
+        return makeVAO(pos, norm, idx);
+      }
+
+      function buildFloor(radius, segs) {
+        const pos = [0, 0, 0], norm = [0, 1, 0], idx = [];
+        for (let i = 0; i <= segs; i++) {
+          const t = (i / segs) * Math.PI * 2;
+          pos.push(Math.cos(t) * radius, 0, Math.sin(t) * radius);
+          norm.push(0, 1, 0);
+        }
+        for (let i = 0; i < segs; i++) {
+          idx.push(0, i + 2, i + 1);
+        }
+        return makeVAO(pos, norm, idx);
+      }
+
+      // ---- Scene Objects ----
+      const floorGeo = buildFloor(3.6, 48);
+      const trunkGeo = buildCylinder(0.32, 0.24, 1.05, 24);
+      const starStemGeo = buildCylinder(0.055, 0.04, 0.34, 12);
+      const sphereGeo = buildSphere(1.0, 22, 26);
+      const starGeo = build3DStar(0.46, 0.20, 0.16);
+
+      const tiers = [
+        { y: 0.72, r: 1.95, h: 1.35, color: [0.018, 0.118, 0.056] },
+        { y: 1.28, r: 1.72, h: 1.28, color: [0.022, 0.132, 0.064] },
+        { y: 1.82, r: 1.48, h: 1.20, color: [0.016, 0.112, 0.054] },
+        { y: 2.34, r: 1.24, h: 1.12, color: [0.024, 0.142, 0.068] },
+        { y: 2.82, r: 1.00, h: 1.02, color: [0.020, 0.125, 0.060] },
+        { y: 3.26, r: 0.76, h: 0.90, color: [0.026, 0.148, 0.072] },
+        { y: 3.66, r: 0.54, h: 0.78, color: [0.022, 0.134, 0.064] },
+        { y: 4.02, r: 0.34, h: 0.66, color: [0.028, 0.155, 0.076] },
+      ].map(t => ({ ...t, geo: buildCone(t.r, t.h, 40) }));
+
+      const TREE_TIP_Y = 4.68;
+      const STAR_CENTER_Y = TREE_TIP_Y + 0.24;
+
+      let seed = 42;
+      function rand() {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      }
+
+      // Ultra-vivid, high-contrast jewel-tone metallic baubles
+      const baublePalette = [
+        [1.00, 0.05, 0.10], // Vivid Crimson Red
+        [1.00, 0.78, 0.04], // Rich Imperial Gold
+        [0.02, 0.48, 1.00], // Electric Sapphire Blue
+        [0.92, 0.95, 1.00], // Crisp Mirror Silver
+        [1.00, 0.08, 0.68], // Vivid Magenta
+      ];
+      const baubles = [];
+      for (let i = 0; i < 44; i++) {
+        const y = 0.92 + (i / 44) * 3.35;
+        const maxR = (1.0 - (y - 0.72) / 3.96) * 1.82;
+        const angle = i * 2.39996 + (rand() - 0.5) * 0.22;
+        const r = Math.max(0.20, maxR * (0.95 + rand() * 0.05));
+        baubles.push({
+          pos: [Math.cos(angle) * r, y, Math.sin(angle) * r],
+          scale: 0.115 + rand() * 0.053,
+          color: baublePalette[i % baublePalette.length],
+        });
+      }
+
+      // Spiral LEDs
+      const ledPalette = [
+        [1.0, 0.80, 0.30],
+        [1.0, 0.20, 0.20],
+        [0.18, 0.88, 0.42],
+        [0.20, 0.68, 1.0],
+        [0.98, 0.28, 0.74],
+      ];
+      const leds = [];
+      const ledCount = 120;
+      for (let i = 0; i < ledCount; i++) {
+        const t = i / (ledCount - 1);
+        const y = 0.86 + t * 3.60;
+        const r = (1.0 - (y - 0.72) / 3.96) * 1.86 + 0.08;
+        const angle = t * Math.PI * 2 * 6.5;
+        leds.push({
+          pos: [Math.cos(angle) * r, y, Math.sin(angle) * r],
+          color: ledPalette[i % ledPalette.length],
+          phase: rand() * Math.PI * 2,
+        });
+      }
+
+      const ledLightPos = new Float32Array(12 * 3);
+      const ledLightCol = new Float32Array(12 * 3);
+      for (let i = 0; i < 12; i++) {
+        const src = leds[Math.floor((i / 12) * leds.length)];
+        ledLightPos[i * 3 + 0] = src.pos[0];
+        ledLightPos[i * 3 + 1] = src.pos[1];
+        ledLightPos[i * 3 + 2] = src.pos[2];
+        ledLightCol[i * 3 + 0] = src.color[0];
+        ledLightCol[i * 3 + 1] = src.color[1];
+        ledLightCol[i * 3 + 2] = src.color[2];
+      }
+
+      // Starry Night Sky dome (420 shining & blinking stars)
+      const starCount = 420;
+      const starDir = new Float32Array(starCount * 3);
+      const starSize = new Float32Array(starCount);
+      const starPhase = new Float32Array(starCount);
+      const starSpeed = new Float32Array(starCount);
+      const starColor = new Float32Array(starCount * 3);
+      const starPalette = [
+        [1.00, 1.00, 1.00],
+        [0.82, 0.90, 1.00],
+        [1.00, 0.93, 0.76],
+        [0.90, 0.95, 1.00],
+      ];
+      for (let i = 0; i < starCount; i++) {
+        const u = rand() * 2 - 1;
+        const theta = rand() * Math.PI * 2;
+        const s = Math.sqrt(Math.max(0, 1 - u * u));
+        starDir[i * 3 + 0] = s * Math.cos(theta);
+        starDir[i * 3 + 1] = Math.abs(u) * 0.95 - 0.12;
+        starDir[i * 3 + 2] = s * Math.sin(theta);
+
+        const isBright = rand() > 0.86;
+        starSize[i] = isBright ? (5.5 + rand() * 5.0) : (2.0 + rand() * 3.2);
+        starPhase[i] = rand() * Math.PI * 2;
+        starSpeed[i] = 1.4 + rand() * 3.8;
+
+        const c = starPalette[i % starPalette.length];
+        starColor[i * 3 + 0] = c[0];
+        starColor[i * 3 + 1] = c[1];
+        starColor[i * 3 + 2] = c[2];
+      }
+
+      const starVao = gl.createVertexArray();
+      gl.bindVertexArray(starVao);
+      const stDirB = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, stDirB);
+      gl.bufferData(gl.ARRAY_BUFFER, starDir, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      const stSizeB = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, stSizeB);
+      gl.bufferData(gl.ARRAY_BUFFER, starSize, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
+      const stPhaseB = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, stPhaseB);
+      gl.bufferData(gl.ARRAY_BUFFER, starPhase, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
+      const stSpeedB = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, stSpeedB);
+      gl.bufferData(gl.ARRAY_BUFFER, starSpeed, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(3);
+      gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
+      const stColB = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, stColB);
+      gl.bufferData(gl.ARRAY_BUFFER, starColor, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(4);
+      gl.vertexAttribPointer(4, 3, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+
+      // Snow particles
+      const snowCount = 260;
+      const snowPos = new Float32Array(snowCount * 3);
+      const snowSize = new Float32Array(snowCount);
+      const snowPhase = new Float32Array(snowCount);
+      for (let i = 0; i < snowCount; i++) {
+        snowPos[i * 3 + 0] = (rand() - 0.5) * 14;
+        snowPos[i * 3 + 1] = rand() * 11;
+        snowPos[i * 3 + 2] = (rand() - 0.5) * 14;
+        snowSize[i] = 1.4 + rand() * 2.6;
+        snowPhase[i] = rand() * Math.PI * 2;
+      }
+
+      const snowVao = gl.createVertexArray();
+      gl.bindVertexArray(snowVao);
+      const sPosB = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, sPosB);
+      gl.bufferData(gl.ARRAY_BUFFER, snowPos, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      const sSizeB = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, sSizeB);
+      gl.bufferData(gl.ARRAY_BUFFER, snowSize, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
+      const sPhaseB = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, sPhaseB);
+      gl.bufferData(gl.ARRAY_BUFFER, snowPhase, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+
+      const emptyVao = gl.createVertexArray();
+
+      // ---- Controls: Default LEDs ON + Selectable Starry Night Background (Default Starry Night) ----
+      let ledsOn = true;
+      let ledPower = 1.0;
+      const ledBtn = document.getElementById("ledBtn");
+      ledBtn.addEventListener("click", () => {
+        ledsOn = !ledsOn;
+        ledBtn.classList.toggle("lit", ledsOn);
+        ledBtn.textContent = ledsOn ? "Turn Off LEDs" : "Light Up LEDs";
+      });
+
+      let starryBg = true;
+      const bgBtn = document.getElementById("bgBtn");
+      bgBtn.addEventListener("click", () => {
+        starryBg = !starryBg;
+        bgBtn.classList.toggle("active-sky", starryBg);
+        bgBtn.textContent = starryBg ? "Sky: Starry Night" : "Sky: Classic Dark";
+      });
+
+      // ---- Smooth Damped 360° Orbit + Pinch Zoom ----
+      let targetYaw = 0.25, yaw = 0.25;
+      let targetPitch = 0.14, pitch = 0.14;
+      let targetDist = 8.4, distance = 8.4;
+      let autoSpin = true;
+      let idleTimer = null;
+
+      const pointers = new Map();
+      let lastPinchDist = null;
+
+      function markInteract() {
+        autoSpin = false;
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => { autoSpin = true; }, 3500);
+      }
+
+      canvas.addEventListener("pointerdown", e => {
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        canvas.setPointerCapture(e.pointerId);
+        markInteract();
+      });
+
+      canvas.addEventListener("pointermove", e => {
+        if (!pointers.has(e.pointerId)) return;
+        const prev = pointers.get(e.pointerId);
+        const dx = e.clientX - prev.x;
+        const dy = e.clientY - prev.y;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (pointers.size === 1) {
+          targetYaw -= dx * 0.0075;
+          targetPitch = Math.max(-0.04, Math.min(0.68, targetPitch + dy * 0.006));
+          markInteract();
+        } else if (pointers.size === 2) {
+          const pts = Array.from(pointers.values());
+          const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          if (lastPinchDist !== null) {
+            targetDist = Math.max(4.6, Math.min(13.5, targetDist - (d - lastPinchDist) * 0.02));
+          }
+          lastPinchDist = d;
+          markInteract();
+        }
+      });
+
+      function endPointer(e) {
+        pointers.delete(e.pointerId);
+        if (pointers.size < 2) lastPinchDist = null;
+      }
+      canvas.addEventListener("pointerup", endPointer);
+      canvas.addEventListener("pointercancel", endPointer);
+
+      canvas.addEventListener("wheel", e => {
+        e.preventDefault();
+        targetDist = Math.max(4.6, Math.min(13.5, targetDist + e.deltaY * 0.0055));
+        markInteract();
+      }, { passive: false });
+
+      let currentDpr = 1;
+      function resize() {
+        currentDpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.floor(window.innerWidth * currentDpr);
+        const h = Math.floor(window.innerHeight * currentDpr);
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        gl.viewport(0, 0, canvas.width, canvas.height);
+      }
+      window.addEventListener("resize", resize);
+      resize();
+
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.disable(gl.CULL_FACE);
+
+      function drawMesh(geo, model, baseColor, metallic, roughness, emissive, vivid = 0.0) {
+        gl.uniformMatrix4fv(uPbr.uModel, false, model);
+        gl.uniform3fv(uPbr.uBaseColor, baseColor);
+        gl.uniform1f(uPbr.uMetallic, metallic);
+        gl.uniform1f(uPbr.uRoughness, roughness);
+        gl.uniform3fv(uPbr.uEmissive, emissive);
+        gl.uniform1f(uPbr.uVivid, vivid);
+        gl.bindVertexArray(geo.vao);
+        gl.drawElements(gl.TRIANGLES, geo.count, gl.UNSIGNED_SHORT, 0);
+      }
+
+      let lastTime = performance.now();
+      function frame(now) {
+        const dt = Math.min((now - lastTime) * 0.001, 0.05);
+        lastTime = now;
+        const time = now * 0.001;
+
+        const targetLed = ledsOn ? 1.0 : 0.0;
+        ledPower += (targetLed - ledPower) * Math.min(1.0, dt * 6.0);
+
+        if (autoSpin && pointers.size === 0) {
+          targetYaw += dt * 0.16;
+        }
+
+        const damp = 1.0 - Math.exp(-dt * 9.0);
+        yaw += (targetYaw - yaw) * damp;
+        pitch += (targetPitch - pitch) * damp;
+        distance += (targetDist - distance) * damp;
+
+        const targetPos = [0, 2.55, 0];
+        const camPos = [
+          targetPos[0] + Math.sin(yaw) * Math.cos(pitch) * distance,
+          targetPos[1] + Math.sin(pitch) * distance,
+          targetPos[2] + Math.cos(yaw) * Math.cos(pitch) * distance,
+        ];
+
+        const view = mat4.lookAt(camPos, targetPos, [0, 1, 0]);
+        const proj = mat4.perspective(0.72, canvas.width / Math.max(1, canvas.height), 0.1, 60.0);
+
+        gl.clearColor(0.005, 0.012, 0.032, 1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+        // 1. Sky Gradient Backdrop (Starry Night or Classic Dark Emerald)
+        gl.depthMask(false);
+        gl.disable(gl.DEPTH_TEST);
+        gl.useProgram(skyProg);
+        gl.uniform1i(uSky.uBgMode, starryBg ? 0 : 1);
+        gl.bindVertexArray(emptyVao);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        // 2. Shining & Blinking Stars (when Starry Night is selected)
+        if (starryBg) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+          gl.useProgram(starProg);
+          gl.uniformMatrix4fv(uStar.uView, false, view);
+          gl.uniformMatrix4fv(uStar.uProj, false, proj);
+          gl.uniform1f(uStar.uTime, time);
+          gl.uniform1f(uStar.uDpr, currentDpr);
+          gl.bindVertexArray(starVao);
+          gl.drawArrays(gl.POINTS, 0, starCount);
+          gl.disable(gl.BLEND);
+        }
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthMask(true);
+
+        // 3. PBR Christmas Tree Scene
+        gl.useProgram(pbrProg);
+        gl.uniformMatrix4fv(uPbr.uView, false, view);
+        gl.uniformMatrix4fv(uPbr.uProj, false, proj);
+        gl.uniform3fv(uPbr.uCamPos, camPos);
+        gl.uniform1f(uPbr.uLedPower, ledPower);
+        gl.uniform1f(uPbr.uTime, time);
+        gl.uniform3fv(uPbr.uLedPos, ledLightPos);
+        gl.uniform3fv(uPbr.uLedCol, ledLightCol);
+
+        // Snow-dusted base
+        const floorColor = starryBg ? [0.14, 0.20, 0.28] : [0.14, 0.22, 0.21];
+        drawMesh(floorGeo, mat4.identity(), floorColor, 0.0, 0.88, [0, 0, 0], 0.0);
+
+        // Solid Tree Trunk
+        drawMesh(trunkGeo, mat4.trs(0, 0, 0, 0, 0, 0, 1, 1, 1), [0.18, 0.09, 0.04], 0.0, 0.90, [0, 0, 0], 0.0);
+
+        // Solid Pine Tiers
+        for (const tier of tiers) {
+          drawMesh(tier.geo, mat4.trs(0, tier.y, 0, 0, 0, 0, 1, 1, 1), tier.color, 0.0, 0.72, [0, 0, 0], 0.0);
+        }
+
+        // Gold finial stem anchoring the Top Star cleanly into the apex
+        drawMesh(starStemGeo, mat4.trs(0, TREE_TIP_Y - 0.12, 0, 0, 0, 0, 1, 1, 1), [0.95, 0.74, 0.18], 0.92, 0.20, [0, 0, 0], 0.0);
+
+        // Vivid, High-Contrast Mirror-Gloss Metallic Baubles
+        for (const b of baubles) {
+          drawMesh(
+            sphereGeo,
+            mat4.trs(b.pos[0], b.pos[1], b.pos[2], 0, 0, 0, b.scale, b.scale, b.scale),
+            b.color,
+            0.88,
+            0.13,
+            [0, 0, 0],
+            1.0
+          );
+        }
+
+        // Spiral LED bulbs
+        for (const l of leds) {
+          const twinkle = 0.82 + 0.18 * Math.sin(time * 4.0 + l.phase);
+          const emScale = ledPower * 2.9 * twinkle;
+          drawMesh(
+            sphereGeo,
+            mat4.trs(l.pos[0], l.pos[1], l.pos[2], 0, 0, 0, 0.038, 0.038, 0.038),
+            ledPower > 0.05 ? l.color : [0.16, 0.19, 0.18],
+            0.1,
+            0.35,
+            [l.color[0] * emScale, l.color[1] * emScale, l.color[2] * emScale],
+            0.0
+          );
+        }
+
+        // Centered Top Star
+        const starGlow = 0.22 + ledPower * 1.45;
+        drawMesh(
+          starGeo,
+          mat4.trs(0, STAR_CENTER_Y, 0, 0, time * 0.55, 0, 1, 1, 1),
+          [1.0, 0.78, 0.20],
+          0.92,
+          0.22,
+          [1.0 * starGlow, 0.72 * starGlow, 0.14 * starGlow],
+          0.0
+        );
+
+        // 4. Falling Snow
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        gl.useProgram(snowProg);
+        gl.uniformMatrix4fv(uSnow.uView, false, view);
+        gl.uniformMatrix4fv(uSnow.uProj, false, proj);
+        gl.uniform1f(uSnow.uTime, time);
+        gl.bindVertexArray(snowVao);
+        gl.drawArrays(gl.POINTS, 0, snowCount);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+
+        requestAnimationFrame(frame);
+      }
+
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
